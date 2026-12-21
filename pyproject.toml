@@ -1,0 +1,24 @@
+[project]
+name = "semestrack"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Yash Shinde", email = "yashshinde3945@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "asyncpg>=0.32.0",
+    "fastapi>=0.168.3",
+    "fastapi-users[sqlalchemy]>=15.0.5",
+    "imagekitio>=5.13.0",
+    "python-dotenv>=1.2.4",
+    "uvicorn[standard]>=0.58.0",
+]
+
+[project.scripts]
+semestrack = "semestrack:main"
+
+[build-system]
+requires = ["uv_build>=0.12.10,<0.13.0"]
+build-backend = "uv_build"
