@@ -1,67 +1,84 @@
-from fastapi import FastAPI, HTTPException
+# Business Logic
 
-app=FastAPI()
+from fastapi import FastAPI, HTTPException, File, UploadFile, Form, Depends
+from app.schemas import SubjectRead, SubjectFeed
+from app.db import Subject, create_db_and_tables, get_async_session
+from sqlalchemy.ext.asyncio import AsyncSession
+from contextlib import asynccontextmanager
+from sqlalchemy import select # allow us to select different subjects
+from app.images import imagekit
+from imagekitio.models.UploadFileRequestOptions import UploadFileRequestOptions
+import shutil; import os; import uuid; import tempfile
 
-users= {
-    "Yash": {
-        "email": "yash@example.com",
-        "password": "yash123"
-    },
-    "Rahul": {
-        "email": "rahul@example.com",
-        "password": "rahul123"
-    },
-    "Mandip": {
-        "email": "mandip@example.com",
-        "password": "mandip123"
-    },
-    "Raja": {
-        "email": "raja@example.com",
-        "password": "raja123"
-    },
-    "Amit": {
-        "email": "amit@example.com",
-        "password": "amit123"
-    }
-}
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await create_db_and_tables()
+    yield
 
-@app.get("/users")
-def get_users(limit: int = 0):
-    if limit>0:
-        return list(users.values())[:limit]
-    return users
+app=FastAPI(lifespan=lifespan) # automatically start the function whe the app is started
 
-@app.post('/register')
-def register(name:str, email:str, password:str):
-    print('User requested registration')
-    if email not in users:
-        users[email] = {'name': name, 'password': password}
-        return {'message': 'Registration successful'}
-    else:
-        raise HTTPException(status_code=409, detail='email already registered with an account')
+@app.post('/upload', response_model=SubjectRead)
+async def upload_file(
+    file: UploadFile = File(...), # to receive a file object to this endpoint
+    session: AsyncSession = Depends(get_async_session), # dependency. injection,
+    caption: str = Form(...)
+):
+    temp_file_path=None
 
-@app.post('/login')
-def login(email:str, password:str):
-    print('User requested login')
-    if email in users and users[email]['password']==password:
-        return {'message': 'Login successful'}
-    else:
-        raise HTTPException(status_code=404, detail='user not registered')
+    try: #create a temp file that ends in whatever the file name is uploaded
+        with tempfile.NamedTemporaryFile(delete=False, suffix=os.path.splitext(file.filename)[1]) as temp_file:
+            temp_file_path=temp_file.name
+            shutil.copyfileobj(file.file, temp_file) # copy the content
 
-@app.put('/update-password')
-def update_password(email:str, old_password:str, new_password:str):
-    print(f'User with email: {email} changing password')
-    if email not in users:
-        return {'message': 'User not registered'}
-    if old_password!=new_password:
-        users[email]['password']=new_password
-        return {'message': 'pasword changed successfullly'}
-    else:
-        return {'message': 'new password cannot be equal to old password'}
+        upload_result=imagekit.upload_file(
+            file=open(temp_file_path, 'rb'), # rb- read bytes
+            file_name=file.filename,
+            options=UploadFileRequestOptions(
+                use_unique_file_name=True,
+                tags=['backend-upload']
+            )
+        )
 
-@app.get('/{email}/get-details')
-def get_details(email: str):
-    if email in users:
-        return users.get(email)
-    else:
-        raise HTTPException(status_code=404, detail=f'user with email: {email} not registered')
+        if upload_result.response_metadata.http_status_code==200:
+            subject=Subject(
+                caption=caption,
+                url=upload_result.url,
+                file_type='video' if file.content_type.startswith('video/') else 'image',
+                file_name=upload_result.name
+            )
+
+            session.add(subject)
+            await session.commit() # new data is written into the database
+            await session.refresh(subject) # look into the database and populate any entries
+            # that were automatically created when it was added to the database (e.g. id, created_at)
+            return subject
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if temp_file_path and os.path.exists(temp_file_path):
+            os.unlink(temp_file_path)
+        file.file.close()
+
+@app.get('/feed', response_model=SubjectFeed) # endpoint to view different subjects
+async def get_feed(
+    session: AsyncSession = Depends(get_async_session) # dependency injection
+):
+    result = await session.execute(select(Subject).order_by(Subject.created_at.desc()))
+    subjects = [row[0] for row in result.all()] # fastapi returns a cursor object
+
+    subject_data=[]
+
+    for subject in subjects: # create a more comprehensive object to return to frontend
+        subject_data.append(
+            {
+                'id':str(subject.id),
+                'sub_name': subject.sub_name,
+                'caption': subject.caption,
+                'url': subject.url,
+                'file_type': subject.file_type,
+                'file_name': subject.file_name,
+                'created_at': subject.created_at.isoformat()
+            }
+        )
+
+    return {'subjects': subject_data}
