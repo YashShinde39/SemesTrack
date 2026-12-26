@@ -59,6 +59,7 @@ async def upload_file(
             os.unlink(temp_file_path)
         file.file.close()
 
+
 @app.get('/feed', response_model=SubjectFeed) # endpoint to view different subjects
 async def get_feed(
     session: AsyncSession = Depends(get_async_session) # dependency injection
@@ -82,3 +83,22 @@ async def get_feed(
         )
 
     return {'subjects': subject_data}
+
+
+@app.delete('/delete/{subject_id}', response_model=SubjectRead)
+async def delete_subject(subject_id: str, session: AsyncSession = Depends(get_async_session)):
+    try:
+        subject_uuid=uuid.UUID(subject_id)  # Convert the string to a UUID object
+        result=await session.execute(select(Subject).where(Subject.id == subject_uuid))
+        subject=result.scalars().first() # get exact result rather than the object that contains the result
+
+        if not subject:
+            raise HTTPException(status_code=404, detail='Subject not found')
+
+        await session.delete(subject)
+        await session.commit()
+
+        return {'success': True, 'message': 'Subject deleted successfully'}
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
