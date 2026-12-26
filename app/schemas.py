@@ -3,16 +3,7 @@
 from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 from datetime import datetime
-
-class UserCreate(BaseModel):
-    email: str
-    name: str
-    password: str
-
-class UserResponse(BaseModel):
-    name: str
-    email: str
-    model_config = ConfigDict(from_attributes=True) # allow us to create a pydantic model from a sqlalchemy model
+from fastapi_users import schemas
 
 class MaterialRead(BaseModel):
     model_config = ConfigDict(from_attributes=True) # allow us to create a pydantic model from a sqlalchemy model
@@ -27,3 +18,17 @@ class MaterialRead(BaseModel):
 
 class MaterialFeed(BaseModel):
     materials: list[MaterialRead]
+
+
+# fastapi-users already defines id, email, password etc. We only add our own fields
+class UserRead(schemas.BaseUser[UUID]):
+    pass
+
+class UserCreate(schemas.BaseUserCreate):
+    pass
+
+class UserUpdate(schemas.BaseUserUpdate):
+    pass
+
+class UserUpdate(schemas.BaseUserUpdate):
+    pass

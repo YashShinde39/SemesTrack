@@ -1,8 +1,8 @@
 # Business Logic
 
 from fastapi import FastAPI, HTTPException, File, UploadFile, Form, Depends
-from app.schemas import MaterialRead, MaterialFeed
-from app.db import Material, create_db_and_tables, get_async_session
+from app.schemas import MaterialRead, MaterialFeed, UserRead, UserCreate, UserUpdate
+from app.db import Material, User, create_db_and_tables, get_async_session
 from sqlalchemy.ext.asyncio import AsyncSession
 from contextlib import asynccontextmanager
 from sqlalchemy import select # allow us to select different materials
@@ -13,6 +13,8 @@ import os
 import uuid
 import tempfile
 
+from app.users import auth_backend, current_active_user, fastapi_users
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await create_db_and_tables()
@@ -20,11 +22,19 @@ async def lifespan(app: FastAPI):
 
 app=FastAPI(lifespan=lifespan) # automatically start the function whe the app is started
 
+app.include_router(fastapi_users.get_auth_router(auth_backend), prefix='/auth/jwt', tags=['auth'])
+# include all of the endpoints that fastapi-users provides for authentication (login, logout, reset password, etc.)
+app.include_router(fastapi_users.get_register_router(UserRead, UserCreate), prefix='/auth', tags=['auth'])
+app.include_router(fastapi_users.get_reset_password_router(), prefix='/auth', tags=['auth'])
+app.include_router(fastapi_users.get_verify_router(UserRead), prefix='/auth', tags=['auth'])
+app.include_router(fastapi_users.get_users_router(UserRead, UserUpdate), prefix='/users', tags=['users'])
+
 @app.post('/upload', response_model=MaterialRead)
 async def upload_file(
     file: UploadFile = File(...), # to receive a file object to this endpoint
     session: AsyncSession = Depends(get_async_session), # dependency. injection,
-    caption: str = Form(...)
+    caption: str = Form(...),
+    user: User = Depends(current_active_user), # only logged in users can upload
 ):
     temp_file_path=None
     filename = file.filename or "upload"
@@ -45,9 +55,10 @@ async def upload_file(
 
         if upload_result.response_metadata.http_status_code==200:
             material=Material(
+                user_id=user.id,
                 caption=caption,
                 url=upload_result.url,
-                file_type='video' if file.content_type.startswith('video/') else 'image',
+                file_type='video' if (file.content_type or '').startswith('video/') else 'image',
                 file_name=upload_result.name
             )
 
@@ -56,6 +67,10 @@ async def upload_file(
             await session.refresh(material) # look into the database and populate any entries
             # that were automatically created when it was added to the database (e.g. id, created_at)
             return material
+
+        raise HTTPException(status_code=502, detail='File upload failed')
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
     finally:
@@ -66,9 +81,10 @@ async def upload_file(
 
 @app.get('/feed', response_model=MaterialFeed) # endpoint to view different materials
 async def get_feed(
-    session: AsyncSession = Depends(get_async_session) # dependency injection
+    session: AsyncSession = Depends(get_async_session), # dependency injection
+    user: User = Depends(current_active_user),
 ):
-    result = await session.execute(select(Material).order_by(Material.created_at.desc()))
+    result = await session.execute(select(Material).where(Material.user_id == user.id).order_by(Material.created_at.desc()))
     materials = [row[0] for row in result.all()] # fastapi returns a cursor object
 
     material_data=[]
@@ -90,10 +106,15 @@ async def get_feed(
 
 
 @app.delete('/delete/{material_id}')
-async def delete_material(material_id: str, session: AsyncSession = Depends(get_async_session)):
+async def delete_material(
+    material_id: str,
+    session: AsyncSession = Depends(get_async_session),
+    user: User = Depends(current_active_user),
+):
     try:
         material_uuid=uuid.UUID(material_id)  # Convert the string to a UUID object
-        result=await session.execute(select(Material).where(Material.id == material_uuid))
+        # someone else's material is treated as not found
+        result=await session.execute(select(Material).where(Material.id == material_uuid, Material.user_id == user.id))
         material=result.scalars().first() # get exact result rather than the object that contains the result
 
         if not material:
