@@ -14,7 +14,7 @@ class UserResponse(BaseModel):
     email: str
     model_config = ConfigDict(from_attributes=True) # allow us to create a pydantic model from a sqlalchemy model
 
-class SubjectRead(BaseModel):
+class MaterialRead(BaseModel):
     model_config = ConfigDict(from_attributes=True) # allow us to create a pydantic model from a sqlalchemy model
 
     id: UUID
@@ -25,5 +25,5 @@ class SubjectRead(BaseModel):
     file_name: str
     created_at: datetime
 
-class SubjectFeed(BaseModel):
-    subjects: list[SubjectRead]
+class MaterialFeed(BaseModel):
+    materials: list[MaterialRead]

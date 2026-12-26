@@ -13,8 +13,8 @@ DATABASE_URL='sqlite+aiosqlite:///./test.db' # connect to local database file on
 class Base(DeclarativeBase):
     pass
 
-class Subject(Base):
-    __tablename__='subject'
+class Material(Base):
+    __tablename__='material'
 
     id=Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     sub_name=Column(Text, unique=True)
